@@ -38,9 +38,14 @@ class CaptureService : Service() {
         @Volatile var running = false
         @Volatile var status = "대기 중"
         const val CHANNEL_ID = "capture"
-        const val INTERVAL_MS = 10_000L   // 전송 간격
-        const val LONG_SIDE = 320         // 썸네일 긴 변(px)
-        const val MAX_JPEG_BYTES = 22_000 // 이보다 크면 화질을 더 낮춤
+        // 보통 화질(모든 학생)
+        const val LONG_SIDE = 320
+        const val QUALITY = 40
+        const val MAX_JPEG_BYTES = 22_000
+        // 고화질(선생님이 고른 학생 1명만)
+        const val HD_LONG_SIDE = 1024
+        const val HD_QUALITY = 70
+        const val HD_MAX_JPEG_BYTES = 120_000
     }
 
     private lateinit var thread: HandlerThread
@@ -59,6 +64,10 @@ class CaptureService : Service() {
     private var lastJpeg: ByteArray? = null
     private var lastSentJpeg: ByteArray? = null
     private var failCount = 0
+
+    // 선생님이 정하는 값 (rooms/{코드}/ctrl)
+    private var intervalMs = 10_000L
+    private var hd = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -139,7 +148,8 @@ class CaptureService : Service() {
 
     private fun targetSize(): Pair<Int, Int> {
         val dm = realMetrics()
-        val scale = LONG_SIDE.toFloat() / max(dm.widthPixels, dm.heightPixels)
+        val longSide = if (hd) HD_LONG_SIDE else LONG_SIDE
+        val scale = longSide.toFloat() / max(dm.widthPixels, dm.heightPixels)
         val w = max(2, (dm.widthPixels * scale / 2).roundToInt() * 2)
         val h = max(2, (dm.heightPixels * scale / 2).roundToInt() * 2)
         return Pair(w, h)
@@ -171,9 +181,10 @@ class CaptureService : Service() {
     private val tick = object : Runnable {
         override fun run() {
             if (!running) return
-            var delay = INTERVAL_MS
+            var delay = intervalMs
             try {
                 if (!captureAndSend()) delay = 1500
+                else delay = intervalMs
                 failCount = 0
             } catch (e: Exception) {
                 failCount++
@@ -195,8 +206,22 @@ class CaptureService : Service() {
         false
     }
 
+    /* 선생님 설정 읽기: 새로고침 간격(5~10초), 고화질 대상 학생 */
+    private fun readCtrl() {
+        try {
+            val t = fb.get("rooms/$code/ctrl").trim()
+            if (t == "null" || t.isEmpty()) { intervalMs = 10_000L; hd = false; return }
+            val j = JSONObject(t)
+            intervalMs = j.optInt("interval", 10).coerceIn(5, 10) * 1000L
+            hd = j.optString("focus", "") == fb.uid
+        } catch (_: Exception) { /* 못 읽으면 이전 값 유지 */ }
+    }
+
     private fun captureAndSend(): Boolean {
-        // 화면 회전 대응
+        fb.ensureToken()
+        readCtrl()
+
+        // 화면 회전 / 화질 변경 대응
         val (w, h) = targetSize()
         if (w != curW || h != curH) {
             setupDisplay(w, h)
@@ -211,7 +236,6 @@ class CaptureService : Service() {
         val jpeg = lastJpeg
         if (jpeg == null) { status = "화면 준비 중…"; return false }
 
-        fb.ensureToken()
         val prev = lastSentJpeg
         val changed = prev == null || !jpeg.contentEquals(prev)
         val path = "rooms/$code/students/${fb.uid}"
@@ -227,7 +251,7 @@ class CaptureService : Service() {
             fb.put("$path/ts", "{\".sv\":\"timestamp\"}")
         }
         val t = SimpleDateFormat("HH:mm:ss", Locale.KOREA).format(Date())
-        status = "전송 중 · 마지막 $t" + if (changed) "" else " (변화 없음)"
+        status = "전송 중 · 마지막 $t" + (if (hd) " · 고화질" else "") + if (changed) "" else " (변화 없음)"
         return true
     }
 
@@ -241,12 +265,13 @@ class CaptureService : Service() {
         val bmp = if (full.width != image.width) Bitmap.createBitmap(full, 0, 0, image.width, image.height) else full
 
         val out = ByteArrayOutputStream()
-        var quality = 40
+        val maxBytes = if (hd) HD_MAX_JPEG_BYTES else MAX_JPEG_BYTES
+        var quality = if (hd) HD_QUALITY else QUALITY
         do {
             out.reset()
             bmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
             quality -= 10
-        } while (out.size() > MAX_JPEG_BYTES && quality >= 10)
+        } while (out.size() > maxBytes && quality >= 10)
 
         if (bmp !== full) bmp.recycle()
         full.recycle()
@@ -314,6 +339,9 @@ class FbRest(private val apiKey: String, dbUrl: String) {
         val r = call("GET", "$base/rooms/$code/meta.json?auth=$idToken", null, null)
         return r.trim() != "null"
     }
+
+    fun get(path: String): String =
+        call("GET", "$base/$path.json?auth=$idToken", null, null)
 
     fun put(path: String, json: String) {
         call("PUT", "$base/$path.json?auth=$idToken", json, "application/json")

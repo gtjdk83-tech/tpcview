@@ -76,7 +76,7 @@ class MainActivity : Activity() {
             textSize = 26f
         })
         root.addView(TextView(this).apply {
-            text = "선생님이 알려준 수업 코드와 내 번호를 입력하세요.\n10초마다 작은 화면 사진이 선생님께 전송됩니다."
+            text = "선생님이 알려준 수업 코드와 내 번호를 입력하세요.\n5~10초마다 작은 화면 사진이 선생님께 전송됩니다."
             textSize = 15f
             setPadding(0, dp(6), 0, dp(10))
         })

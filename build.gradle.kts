@@ -11,8 +11,18 @@ android {
         applicationId = "kr.classmonitor.student"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
+    }
+
+    // 항상 같은 열쇠로 서명 → 다음부터는 삭제 없이 덮어 설치 가능
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("tpc.keystore")
+            storePassword = "tpcview123"
+            keyAlias = "tpc"
+            keyPassword = "tpcview123"
+        }
     }
 
     // 파일을 한 폴더에 평평하게 두기 위한 설정
